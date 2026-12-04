@@ -1,0 +1,253 @@
+-- DRAGON | ฟังก์ชันบิน (v2: มีระบบแจ้งเตือน + UI สำรอง)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+local LP = Players.LocalPlayer
+
+-- แจ้งเตือนแบบของ Roblox (ใช้ได้แม้ UI library โหลดไม่ขึ้น)
+local function Alert(text)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {Title = "DRAGON", Text = text, Duration = 5})
+    end)
+    print("[DRAGON] " .. text)
+end
+
+Alert("กำลังโหลด...")
+
+--------------------------------------------------
+-- ระบบบิน
+--------------------------------------------------
+local Fly = {Enabled = false, Speed = 50}
+local bv, bg, flyConn
+local up, down = 0, 0
+
+UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.Space then up = 1
+    elseif input.KeyCode == Enum.KeyCode.LeftShift then down = 1 end
+end)
+UIS.InputEnded:Connect(function(input)
+    if input.KeyCode == Enum.KeyCode.Space then up = 0
+    elseif input.KeyCode == Enum.KeyCode.LeftShift then down = 0 end
+end)
+
+local function StopFly()
+    if flyConn then flyConn:Disconnect() flyConn = nil end
+    if bv then bv:Destroy() bv = nil end
+    if bg then bg:Destroy() bg = nil end
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then hum.PlatformStand = false end
+end
+
+local function StartFly()
+    local char = LP.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+    StopFly()
+
+    bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bv.Velocity = Vector3.zero
+    bv.Parent = hrp
+
+    bg = Instance.new("BodyGyro")
+    bg.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    bg.P = 9e4
+    bg.CFrame = hrp.CFrame
+    bg.Parent = hrp
+
+    hum.PlatformStand = true
+
+    flyConn = RunService.RenderStepped:Connect(function()
+        if not hrp.Parent or not bv or not bg then StopFly() return end
+        local cf = workspace.CurrentCamera.CFrame
+        local md = hum.MoveDirection
+
+        local flatLook = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+        local flatRight = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z)
+        if flatLook.Magnitude > 0 then flatLook = flatLook.Unit end
+        if flatRight.Magnitude > 0 then flatRight = flatRight.Unit end
+
+        local dir = cf.LookVector * md:Dot(flatLook) + cf.RightVector * md:Dot(flatRight) + Vector3.new(0, up - down, 0)
+        if dir.Magnitude > 1 then dir = dir.Unit end
+
+        bv.Velocity = dir * Fly.Speed
+        bg.CFrame = cf
+    end)
+end
+
+local function SetFly(v)
+    Fly.Enabled = v
+    if v then StartFly() else StopFly() end
+end
+
+LP.CharacterAdded:Connect(function(char)
+    StopFly()
+    if Fly.Enabled then
+        char:WaitForChild("HumanoidRootPart")
+        task.wait(0.5)
+        StartFly()
+    end
+end)
+
+--------------------------------------------------
+-- หา parent สำหรับ GUI ที่ใช้ได้กับทุก executor
+--------------------------------------------------
+local function GetGuiParent()
+    local ok, h = pcall(function() return gethui and gethui() end)
+    if ok and h then return h end
+    local ok2, cg = pcall(function() return game:GetService("CoreGui") end)
+    if ok2 and cg then
+        local test = Instance.new("ScreenGui")
+        if pcall(function() test.Parent = cg end) then
+            test:Destroy()
+            return cg
+        end
+    end
+    return LP:WaitForChild("PlayerGui")
+end
+
+--------------------------------------------------
+-- UI สำรอง (สร้างเอง ไม่ต้องโหลดจากเน็ต)
+--------------------------------------------------
+local function BuildFallbackUI()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "DRAGON_UI"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = GetGuiParent()
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 220, 0, 170)
+    frame.Position = UDim2.new(0.5, -110, 0.3, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = gui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+    local stroke = Instance.new("UIStroke", frame)
+    stroke.Thickness = 2
+
+    -- ขอบสีรุ้ง
+    task.spawn(function()
+        local h = 0
+        while gui.Parent do
+            h = (h + 0.005) % 1
+            stroke.Color = Color3.fromHSV(h, 1, 1)
+            task.wait()
+        end
+    end)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.BackgroundTransparency = 1
+    title.Text = "DRAGON"
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 18
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.Parent = frame
+
+    local function MakeBtn(text, pos, size)
+        local b = Instance.new("TextButton")
+        b.Size = size
+        b.Position = pos
+        b.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+        b.Text = text
+        b.Font = Enum.Font.GothamBold
+        b.TextSize = 16
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.Parent = frame
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
+        return b
+    end
+
+    local flyBtn = MakeBtn("บิน: ปิด", UDim2.new(0, 10, 0, 38), UDim2.new(1, -20, 0, 36))
+    flyBtn.MouseButton1Click:Connect(function()
+        SetFly(not Fly.Enabled)
+        flyBtn.Text = Fly.Enabled and "บิน: เปิด" or "บิน: ปิด"
+        flyBtn.BackgroundColor3 = Fly.Enabled and Color3.fromRGB(0, 150, 80) or Color3.fromRGB(40, 40, 50)
+    end)
+
+    local minus = MakeBtn("-", UDim2.new(0, 10, 0, 82), UDim2.new(0, 40, 0, 32))
+    local plus = MakeBtn("+", UDim2.new(1, -50, 0, 82), UDim2.new(0, 40, 0, 32))
+    local speedLbl = Instance.new("TextLabel")
+    speedLbl.Size = UDim2.new(1, -110, 0, 32)
+    speedLbl.Position = UDim2.new(0, 55, 0, 82)
+    speedLbl.BackgroundTransparency = 1
+    speedLbl.Font = Enum.Font.Gotham
+    speedLbl.TextSize = 15
+    speedLbl.TextColor3 = Color3.new(1, 1, 1)
+    speedLbl.Text = "ความเร็ว: " .. Fly.Speed
+    speedLbl.Parent = frame
+
+    minus.MouseButton1Click:Connect(function()
+        Fly.Speed = math.max(10, Fly.Speed - 10)
+        speedLbl.Text = "ความเร็ว: " .. Fly.Speed
+    end)
+    plus.MouseButton1Click:Connect(function()
+        Fly.Speed = math.min(300, Fly.Speed + 10)
+        speedLbl.Text = "ความเร็ว: " .. Fly.Speed
+    end)
+
+    -- ปุ่มขึ้น/ลง สำหรับมือถือ (กดค้าง)
+    local upBtn = MakeBtn("▲ ขึ้น", UDim2.new(0, 10, 0, 124), UDim2.new(0.5, -15, 0, 36))
+    local downBtn = MakeBtn("▼ ลง", UDim2.new(0.5, 5, 0, 124), UDim2.new(0.5, -15, 0, 36))
+    upBtn.MouseButton1Down:Connect(function() up = 1 end)
+    upBtn.MouseButton1Up:Connect(function() up = 0 end)
+    upBtn.MouseLeave:Connect(function() up = 0 end)
+    downBtn.MouseButton1Down:Connect(function() down = 1 end)
+    downBtn.MouseButton1Up:Connect(function() down = 0 end)
+    downBtn.MouseLeave:Connect(function() down = 0 end)
+end
+
+--------------------------------------------------
+-- ลองโหลด Dummy UI ก่อน ถ้าพังจะใช้ UI สำรอง
+--------------------------------------------------
+local LIB_URL = "https://raw.githubusercontent.com/x2zu/OPEN-SOURCE-UI-ROBLOX/refs/heads/main/X2ZU%20UI%20ROBLOX%20OPEN%20SOURCE/DummyUi-leak-by-x2zu/fetching-main/Tools/Framework.luau"
+
+local okLib, Library = pcall(function()
+    return loadstring(game:HttpGet(LIB_URL))()
+end)
+
+local okUI, uiErr = false, nil
+if okLib and Library then
+    okUI, uiErr = pcall(function()
+        local Window = Library:Window({
+            Title = "DRAGON",
+            Desc = "DRAGON Hub",
+            Icon = 105059922903197,
+            Theme = "Dark",
+            Config = {Keybind = Enum.KeyCode.LeftControl, Size = UDim2.new(0, 500, 0, 400)},
+            CloseUIButton = {Enabled = true, Text = "DRAGON"}
+        })
+
+        local MainTab = Window:Tab({Title = "Main", Icon = "star"})
+        MainTab:Section({Title = "การเคลื่อนที่"})
+        MainTab:Toggle({
+            Title = "บิน",
+            Desc = "Space = ขึ้น | Shift = ลง | มือถือ: มองขึ้น/ลงแล้วเดินหน้า",
+            Value = false,
+            Callback = SetFly
+        })
+        MainTab:Slider({
+            Title = "ความเร็วบิน",
+            Min = 10, Max = 300, Rounding = 0, Value = 50,
+            Callback = function(val) Fly.Speed = val end
+        })
+        Window:Notify({Title = "DRAGON", Desc = "โหลดเสร็จแล้ว!", Time = 3})
+    end)
+else
+    uiErr = Library
+end
+
+if not okUI then
+    Alert("Dummy UI โหลดไม่ได้ ใช้ UI สำรองแทน")
+    warn("[DRAGON] error:", uiErr)
+    BuildFallbackUI()
+else
+    Alert("โหลดเสร็จแล้ว!")
+end
